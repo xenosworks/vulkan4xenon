@@ -803,6 +803,9 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
   byte order, as the display reads them (xsdk:docs/HARDWARE.md). Present mode: FIFO.
 - One swapchain at a time, of 2 to 4 images: `xsdk_present`'s front buffers, colour attachments only. A second, or
   `oldSwapchain`, returns `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+- A copy out of a swapchain image reads its front buffer as a texture of one level: `vkCmdCopyImageToBuffer`, level 0
+  alone, one layer, any rectangle within the image. A copy into one, or out of any other level or layer, returns
+  `VK_ERROR_FEATURE_NOT_PRESENT`.
 - `vkAcquireNextImageKHR` waits on the CPU for the next buffer to leave the screen, so its semaphore and fence are
   signalled when it returns.
 - **Deviation:** one image can be acquired at a time. A second acquire before presenting returns `VK_NOT_READY` with

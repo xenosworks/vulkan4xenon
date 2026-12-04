@@ -575,6 +575,19 @@ static bool in_level(
 	return image->is_texture && in_texture_level(image, layers, offset, extent, slices);
 }
 
+// The same in a swapchain image, a front buffer, which has a texture of one level too (swapchain.c, describe_image),
+// for a copy out of it alone: a frame read back, as a screenshot is.
+static bool in_front_buffer(
+	const Image *image, const VkImageSubresourceLayers *layers, VkOffset3D offset, VkExtent3D extent, Slices *slices)
+{
+	if (image->is_texture || image->is_depth || image->is_sampled_depth || !image->is_attachment || layers->mipLevel ||
+		layers->baseArrayLayer || layers->layerCount != 1 || offset.z || extent.depth != 1)
+		return false;
+	*slices = (Slices){ 0, 1 };
+	return offset.x >= 0 && offset.y >= 0 && extent.width && extent.height &&
+		extent.width <= image->width - (uint32_t)offset.x && extent.height <= image->height - (uint32_t)offset.y;
+}
+
 // Whether a region is the whole of such a level across and down, from its corner.
 static bool whole_level(
 	const Image *image, const VkImageSubresourceLayers *layers, VkOffset3D offset, VkExtent3D extent, Slices *slices)
@@ -593,8 +606,11 @@ static void record_level_copies(VkCommandBuffer commandBuffer, CommandType type,
 		const VkBufferImageCopy *const region = &pRegions[i];
 		const uint32_t level = region->imageSubresource.mipLevel;
 		Slices slices;
-		if (!in_level(image, &region->imageSubresource, region->imageOffset, region->imageExtent, &slices) ||
-			(region->bufferOffset + buffer->offset_bytes) % 4) {
+		const bool in_image =
+			in_level(image, &region->imageSubresource, region->imageOffset, region->imageExtent, &slices) ||
+			(type == COMMAND_COPY_IMAGE_TO_BUFFER &&
+				in_front_buffer(image, &region->imageSubresource, region->imageOffset, region->imageExtent, &slices));
+		if (!in_image || (region->bufferOffset + buffer->offset_bytes) % 4) {
 			commandBuffer->result =
 				v4x_host_unsupported("copies past a level, of less than a compressed level, or at unaligned offsets");
 			return;
