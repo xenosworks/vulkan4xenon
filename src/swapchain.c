@@ -141,20 +141,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device, VkSwapchai
 	return VK_SUCCESS;
 }
 
-// While the Guide is open, XAM draws it in eDRAM between frames (xsdk:include/xsdk/gpu.h, XsdkGpuStats).
-static void forget_edram_after_system_draws(VkQueue queue)
-{
-	XsdkGpuStats stats;
-	xsdk_gpu_stats(&stats);
-	if (stats.system_draws == queue->system_draws)
-		return;
-	queue->system_draws = stats.system_draws;
-	for (uint32_t i = 0; i < V4X_EDRAM_COLORS; i++)
-		queue->colors[i] = (EdramPart){ .contents = EDRAM_UNKNOWN };
-	for (uint32_t i = 0; i < V4X_EDRAM_DEPTHS; i++)
-		queue->depths[i] = (EdramPart){ .contents = EDRAM_UNKNOWN };
-}
-
 VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
 {
 	const uint32_t began = v4x_profile_call_start();
@@ -173,7 +159,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentI
 		if (presented != VK_SUCCESS)
 			result = presented;
 	}
-	forget_edram_after_system_draws(queue);
+	v4x_queue_forget_system_draws(queue);
 	v4x_profile_call_end(V4X_PROFILE_CALL_PRESENT, began);
 	v4x_profile_present();
 	return result;
