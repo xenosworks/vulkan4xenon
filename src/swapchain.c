@@ -27,8 +27,9 @@ static VkResult check_create_info(const VkSwapchainCreateInfoKHR *info)
 {
 	if (swapchain_exists || info->oldSwapchain)
 		return VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
+	const Surface *const surface = v4x_object(info->surface);
 	if (info->imageFormat != VK_FORMAT_B8G8R8A8_UNORM || info->imageColorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ||
-		info->imageExtent.width != V4X_DISPLAY_WIDTH || info->imageExtent.height != V4X_DISPLAY_HEIGHT ||
+		info->imageExtent.width != surface->width || info->imageExtent.height != surface->height ||
 		info->imageArrayLayers != 1 || info->imageUsage != VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ||
 		info->preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
 		info->compositeAlpha != VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR || info->presentMode != VK_PRESENT_MODE_FIFO_KHR)
@@ -67,8 +68,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwa
 	count = count > V4X_MAX_SWAPCHAIN_IMAGES ? V4X_MAX_SWAPCHAIN_IMAGES : count;
 	uint32_t width = 0;
 	uint32_t height = 0;
-	const NTSTATUS status = xsdk_present_open(XSDK_DISPLAY_720P, count, FIFO_SWAP_INTERVAL, &width, &height);
-	if (!NT_SUCCESS(status) || width != V4X_DISPLAY_WIDTH || height != V4X_DISPLAY_HEIGHT) {
+	// The surface's mode: 1920x1080 is the 1080p mode's size where the output has it (display.c).
+	const bool full = pCreateInfo->imageExtent.width == V4X_DISPLAY_1080P_WIDTH;
+	const NTSTATUS status = xsdk_present_open(
+		full ? XSDK_DISPLAY_1080P : XSDK_DISPLAY_720P, count, FIFO_SWAP_INTERVAL, &width, &height);
+	if (!NT_SUCCESS(status) || width != pCreateInfo->imageExtent.width || height != pCreateInfo->imageExtent.height) {
 		xsdk_log_write("vulkan4xenon: xsdk_present_open failed: 0x%08X, %ux%u", (unsigned)status, (unsigned)width,
 			(unsigned)height);
 		if (NT_SUCCESS(status))

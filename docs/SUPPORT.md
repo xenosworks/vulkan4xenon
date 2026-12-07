@@ -796,8 +796,12 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
 
 ## Display and swapchain
 
-- One display with one plane and one mode: 1280x720, which the console scales to its output. The mode's refresh rate
-  is the output's (`VdQueryVideoMode`). `vkCreateDisplayModeKHR` returns `VK_ERROR_INITIALIZATION_FAILED`.
+- One display with one plane and one or two modes. The first is 1280x720, which the console scales to its output. The
+  second, 1920x1080, is there only where the output is 1920x1080, progressive and widescreen (`VdQueryVideoMode`); a
+  swapchain on it is shown 1:1, the scaler off, so nothing is filtered. The display's physical resolution is the
+  output's. The modes' refresh rate is the output's. `vkCreateDisplayModeKHR` returns
+  `VK_ERROR_INITIALIZATION_FAILED`.
+- A swapchain's `imageExtent` must be its surface's, the mode's size.
 - Surfaces must be full-screen, opaque and untransformed.
 - Surface formats: `VK_FORMAT_B8G8R8A8_UNORM` in `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`; a resolve stores B, G, R, A in
   byte order, as the display reads them (xsdk:docs/HARDWARE.md). Present mode: FIFO.
@@ -820,6 +824,8 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
 - The swapchain takes the display over without showing anything of its own, so the logo stays until the first
   present flips. Its buffers are freed a vblank after that flip.
 - Without a 1280x720 display, the device works without the logo.
+- A swapchain on the 1920x1080 mode stops the logo's own frames at the first present, which changes the display's
+  size (xsdk's `XSDK_DISPLAY_1080P`).
 
 ## Formats
 

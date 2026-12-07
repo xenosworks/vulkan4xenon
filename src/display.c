@@ -1,13 +1,17 @@
+#include <stdbool.h>
+
 #include <vulkan/vulkan.h>
 
 #include "host.h"
 #include "objects.h"
 #include "xsdk/kernel.h"
 
-// One display with one plane and one mode: xsdk_present's 1280x720, which the console scales to its output.
+// One display with one plane and xsdk_present's modes: 1280x720, which the console scales to its output, and where the
+// output is 1920x1080, progressive and widescreen, 1920x1080 shown 1:1 (XSDK_DISPLAY_1080P), listed second.
 
 static const char display_object;
 static const char mode_object;
+static const char mode_1080p_object;
 
 static VkDisplayKHR display_handle(void)
 {
@@ -19,7 +23,36 @@ static VkDisplayModeKHR mode_handle(void)
 	return v4x_handle(&mode_object);
 }
 
+static VkDisplayModeKHR mode_1080p_handle(void)
+{
+	return v4x_handle(&mode_1080p_object);
+}
+
 static const VkExtent2D display_extent = { V4X_DISPLAY_WIDTH, V4X_DISPLAY_HEIGHT };
+static const VkExtent2D display_1080p_extent = { V4X_DISPLAY_1080P_WIDTH, V4X_DISPLAY_1080P_HEIGHT };
+
+// Whether xsdk_present's 1080p mode gives 1920x1080 on the output (xsdk:src/display.c, size_for).
+static bool has_1080p(void)
+{
+	VIDEO_MODE video;
+	VdQueryVideoMode(&video);
+	return !video.is_interlaced && video.is_widescreen && video.display_width == V4X_DISPLAY_1080P_WIDTH &&
+		video.display_height == V4X_DISPLAY_1080P_HEIGHT;
+}
+
+// A mode's size; false for a handle that isn't one of the modes listed now.
+static bool mode_extent(VkDisplayModeKHR mode, VkExtent2D *extent)
+{
+	if (mode == mode_handle()) {
+		*extent = display_extent;
+		return true;
+	}
+	if (mode == mode_1080p_handle() && has_1080p()) {
+		*extent = display_1080p_extent;
+		return true;
+	}
+	return false;
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceDisplayPropertiesKHR(
 	VkPhysicalDevice physicalDevice, uint32_t *pPropertyCount, VkDisplayPropertiesKHR *pProperties)
@@ -28,7 +61,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceDisplayPropertiesKHR(
 	const VkDisplayPropertiesKHR display = {
 		.display = display_handle(),
 		.displayName = "Xbox 360 video output",
-		.physicalResolution = display_extent,
+		.physicalResolution = has_1080p() ? display_1080p_extent : display_extent,
 		.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
 	};
 	return v4x_host_enumerate(pPropertyCount, pProperties, &display, 1, sizeof display);
@@ -57,11 +90,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayModePropertiesKHR(VkPhysicalDevice ph
 	(void)display;
 	VIDEO_MODE video;
 	VdQueryVideoMode(&video);
-	const VkDisplayModePropertiesKHR mode = {
-		.displayMode = mode_handle(),
-		.parameters = { .visibleRegion = display_extent, .refreshRate = (uint32_t)(video.refresh_rate * 1000.0f) },
+	const uint32_t refresh = (uint32_t)(video.refresh_rate * 1000.0f);
+	const VkDisplayModePropertiesKHR modes[] = {
+		{ .displayMode = mode_handle(), .parameters = { .visibleRegion = display_extent, .refreshRate = refresh } },
+		{ .displayMode = mode_1080p_handle(),
+			.parameters = { .visibleRegion = display_1080p_extent, .refreshRate = refresh } },
 	};
-	return v4x_host_enumerate(pPropertyCount, pProperties, &mode, 1, sizeof mode);
+	return v4x_host_enumerate(pPropertyCount, pProperties, modes, has_1080p() ? 2 : 1, sizeof modes[0]);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDisplayModeKHR(VkPhysicalDevice physicalDevice, VkDisplayKHR display,
@@ -79,15 +114,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayPlaneCapabilitiesKHR(VkPhysicalDevice
 	uint32_t planeIndex, VkDisplayPlaneCapabilitiesKHR *pCapabilities)
 {
 	(void)physicalDevice;
-	(void)mode;
 	(void)planeIndex;
+	VkExtent2D extent = display_extent;
+	(void)mode_extent(mode, &extent);
 	*pCapabilities = (VkDisplayPlaneCapabilitiesKHR){
 		.supportedAlpha = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
-		.minSrcExtent = display_extent,
-		.maxSrcExtent = display_extent,
+		.minSrcExtent = extent,
+		.maxSrcExtent = extent,
 		.maxDstPosition = { 0, 0 },
-		.minDstExtent = display_extent,
-		.maxDstExtent = display_extent,
+		.minDstExtent = extent,
+		.maxDstExtent = extent,
 	};
 	return VK_SUCCESS;
 }
@@ -95,18 +131,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayPlaneCapabilitiesKHR(VkPhysicalDevice
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDisplayPlaneSurfaceKHR(VkInstance instance,
 	const VkDisplaySurfaceCreateInfoKHR *pCreateInfo, const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface)
 {
-	if (pCreateInfo->displayMode != mode_handle() || pCreateInfo->planeIndex != 0)
+	VkExtent2D extent;
+	if (!mode_extent(pCreateInfo->displayMode, &extent) || pCreateInfo->planeIndex != 0)
 		return VK_ERROR_INITIALIZATION_FAILED;
 	if (pCreateInfo->transform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
 		pCreateInfo->alphaMode != VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR ||
-		pCreateInfo->imageExtent.width != V4X_DISPLAY_WIDTH || pCreateInfo->imageExtent.height != V4X_DISPLAY_HEIGHT)
+		pCreateInfo->imageExtent.width != extent.width || pCreateInfo->imageExtent.height != extent.height)
 		return v4x_host_unsupported("display surfaces other than full-screen, opaque and untransformed");
 	const VkAllocationCallbacks *const allocator =
 		pAllocator ? pAllocator : (instance->has_allocator ? &instance->allocator : NULL);
 	Surface *const surface = v4x_host_alloc(allocator, sizeof *surface, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
 	if (!surface)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
-	*surface = (Surface){ .width = V4X_DISPLAY_WIDTH, .height = V4X_DISPLAY_HEIGHT };
+	*surface = (Surface){ .width = extent.width, .height = extent.height };
 	*pSurface = v4x_handle(surface);
 	return VK_SUCCESS;
 }
@@ -132,13 +169,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
 	VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *pSurfaceCapabilities)
 {
 	(void)physicalDevice;
-	(void)surface;
+	const Surface *const object = v4x_object(surface);
+	const VkExtent2D extent = { object->width, object->height };
 	*pSurfaceCapabilities = (VkSurfaceCapabilitiesKHR){
 		.minImageCount = V4X_MIN_SWAPCHAIN_IMAGES,
 		.maxImageCount = V4X_MAX_SWAPCHAIN_IMAGES,
-		.currentExtent = display_extent,
-		.minImageExtent = display_extent,
-		.maxImageExtent = display_extent,
+		.currentExtent = extent,
+		.minImageExtent = extent,
+		.maxImageExtent = extent,
 		.maxImageArrayLayers = 1,
 		.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
 		.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
