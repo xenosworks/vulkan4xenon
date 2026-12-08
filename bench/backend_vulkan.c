@@ -178,16 +178,18 @@ static bool create_device(void)
 	return true;
 }
 
-// The display's one mode on plane 0, as an app finds it through VK_KHR_display.
+// The display's first mode, 1280x720, on plane 0, as an app finds it through VK_KHR_display. A 1080p output lists
+// 1920x1080 after it, so asking for one mode gives VK_INCOMPLETE with the first filled in.
 static bool create_swapchain(void)
 {
 	uint32_t count = 1;
 	VkDisplayPropertiesKHR display;
 	VkDisplayModePropertiesKHR mode;
 	if (!ok("vkGetPhysicalDeviceDisplayPropertiesKHR",
-			vkGetPhysicalDeviceDisplayPropertiesKHR(state.physical_device, &count, &display)) ||
-		!ok("vkGetDisplayModePropertiesKHR",
-			vkGetDisplayModePropertiesKHR(state.physical_device, display.display, &count, &mode)))
+			vkGetPhysicalDeviceDisplayPropertiesKHR(state.physical_device, &count, &display)))
+		return false;
+	VkResult result = vkGetDisplayModePropertiesKHR(state.physical_device, display.display, &count, &mode);
+	if (!ok("vkGetDisplayModePropertiesKHR", result == VK_INCOMPLETE ? VK_SUCCESS : result))
 		return false;
 	const VkDisplaySurfaceCreateInfoKHR surface_info = {
 		.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR,
