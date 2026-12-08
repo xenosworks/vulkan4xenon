@@ -2322,11 +2322,27 @@ V4xEdramCounts v4x_edram_counts(void)
 	return edram_counts;
 }
 
+// XAM draws in eDRAM between frames while the Guide is open, and in the splash's frames between submits while a
+// notification shows (xsdk:include/xsdk/gpu.h, XsdkGpuStats and xsdk_gpu_release).
+void v4x_queue_forget_system_draws(VkQueue queue)
+{
+	XsdkGpuStats stats;
+	xsdk_gpu_stats(&stats);
+	if (stats.system_draws == queue->system_draws)
+		return;
+	queue->system_draws = stats.system_draws;
+	for (uint32_t i = 0; i < V4X_EDRAM_COLORS; i++)
+		queue->colors[i] = (EdramPart){ .contents = EDRAM_UNKNOWN };
+	for (uint32_t i = 0; i < V4X_EDRAM_DEPTHS; i++)
+		queue->depths[i] = (EdramPart){ .contents = EDRAM_UNKNOWN };
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(
 	VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits, VkFence fence)
 {
 	const uint32_t began = v4x_profile_call_start();
 	v4x_profile_submit();
+	v4x_queue_forget_system_draws(queue);
 	// Drain the CPU's write-combining, so the GPU reads what the app wrote to mapped memory.
 	__asm__ volatile("sync" ::: "memory");
 	// Mapped memory is coherent, so the app may have written any of it; one invalidate covers it all, as xsdk's set-up
@@ -2354,6 +2370,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(
 	const uint32_t submitted = xsdk_gpu_fence();
 	queue->submit_fences[queue->serial % V4X_SUBMIT_FENCES] = submitted;
 	v4x_sync_submitted(v4x_object(fence), submitted);
+	// Each submit sets what it draws with, so the splash's frames may run until the next (xsdk:include/xsdk/gpu.h).
+	xsdk_gpu_release();
 	v4x_profile_lap(V4X_PROFILE_SUBMIT);
 	v4x_profile_call_end(V4X_PROFILE_CALL_SUBMIT, began);
 	return VK_SUCCESS;
