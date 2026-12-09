@@ -10,7 +10,8 @@
 // vkCmdCopyBufferToImage drawn on the GPU (milestone 67): a staging buffer in the GPU's write-combined memory, which
 // the CPU reads back at about 40 MB/s, copied into a 512x512 image whole, as Flycast copies a movie frame each frame;
 // then into a rectangle of it from rows longer than the rectangle; then whole again, the buffer filled with zeros after
-// the copy in its command buffer; and into a 64x64 image in the other 8-bit format. Each is read back through
+// the copy in its command buffer; into a 64x64 image in the other 8-bit format; and into an R8 image the size of a
+// 480p video's luma plane, from rows as long as xsdk's linear pitch, past its width. Each is read back through
 // vkCmdCopyImageToBuffer into cached memory: the image must hold the copy's texels bit for bit and the rest what it
 // held, and the first copy must be done soon after its submit.
 
@@ -30,7 +31,13 @@ enum {
 	SMALL_SIDE = 64,
 	SMALL_AT = RECT_AT + RECT_BYTES,
 	SMALL_BYTES = SMALL_SIDE * SMALL_SIDE * TEXEL_BYTES,
-	STAGING_BYTES = SMALL_AT + SMALL_BYTES,
+	// The R8 plane: 854 texels a row, its rows 1024 apart, as xsdk lays a linear R8 texture of 854 out.
+	PLANE_WIDTH = 854,
+	PLANE_HEIGHT = 480,
+	PLANE_ROW = 1024,
+	PLANE_AT = SMALL_AT + SMALL_BYTES,
+	PLANE_BYTES = PLANE_ROW * PLANE_HEIGHT,
+	STAGING_BYTES = PLANE_AT + PLANE_BYTES,
 	// The first copy's submission done within this: on the CPU, reading write-combined memory, the same copy took 21 to
 	// 26 ms in Flycast on the console (2026-10-27); xsdk_gpu_wait looks between 1 ms sleeps (xsdk:include/xsdk/gpu.h).
 	DONE_LIMIT_US = 5000,
@@ -46,6 +53,9 @@ typedef struct {
 	VkImage small;
 	VkDeviceMemory small_memory;
 	VkImageView small_view;
+	VkImage plane;
+	VkDeviceMemory plane_memory;
+	VkImageView plane_view;
 	VkBuffer staging;
 	VkDeviceMemory staging_memory;
 	uint8_t *staged;
@@ -72,6 +82,11 @@ static void rect_texel(uint32_t x, uint32_t y, uint8_t out[TEXEL_BYTES])
 		out[c] = (uint8_t)~out[c];
 }
 
+static uint8_t plane_texel(uint32_t x, uint32_t y)
+{
+	return (uint8_t)(x * 5 + y * 3 + (x >> 8) * 17);
+}
+
 // The whole image's texels, then the rectangle's rows, each the image's width long, past the rectangle a texel no copy
 // takes; then the small image's.
 static void fill_staging(uint8_t *staged)
@@ -92,6 +107,10 @@ static void fill_staging(uint8_t *staged)
 	for (uint32_t y = 0; y < SMALL_SIDE; y++) {
 		for (uint32_t x = 0; x < SMALL_SIDE; x++)
 			rect_texel(x, y, staged + SMALL_AT + (y * SMALL_SIDE + x) * TEXEL_BYTES);
+	}
+	for (uint32_t y = 0; y < PLANE_HEIGHT; y++) {
+		for (uint32_t x = 0; x < PLANE_ROW; x++)
+			staged[PLANE_AT + y * PLANE_ROW + x] = x < PLANE_WIDTH ? plane_texel(x, y) : 0xAA;
 	}
 }
 
@@ -140,6 +159,9 @@ static bool build(const Harness *harness, Scene *scene)
 		harness_ok("small image",
 			harness_image(harness, VK_FORMAT_B8G8R8A8_UNORM, SMALL_SIDE, SMALL_SIDE, usage, &scene->small,
 				&scene->small_memory, &scene->small_view)) &&
+		harness_ok("plane image",
+			harness_image(harness, VK_FORMAT_R8_UNORM, PLANE_WIDTH, PLANE_HEIGHT, usage, &scene->plane,
+				&scene->plane_memory, &scene->plane_view)) &&
 		make_buffer(harness, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, STAGING_BYTES, false,
 			&scene->staging, &scene->staging_memory, &staged) &&
 		make_buffer(harness, VK_BUFFER_USAGE_TRANSFER_DST_BIT, IMAGE_BYTES, true, &scene->readback,
@@ -204,17 +226,38 @@ static void copy_in(const Scene *scene, VkImage image, uint32_t at, uint32_t row
 }
 
 // The image read back whole into the cached buffer, in a submission of its own.
-static bool read_back(const Harness *harness, const Scene *scene, VkImage image, uint32_t side)
+static bool read_back_size(const Harness *harness, const Scene *scene, VkImage image, uint32_t width, uint32_t height)
 {
 	if (!begin(scene->commands))
 		return false;
 	const VkBufferImageCopy region = {
 		.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-		.imageExtent = { side, side, 1 },
+		.imageExtent = { width, height, 1 },
 	};
 	vkCmdCopyImageToBuffer(scene->commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, scene->readback, 1, &region);
 	uint64_t done_us;
 	return submit(harness, scene->commands, &done_us);
+}
+
+static bool read_back(const Harness *harness, const Scene *scene, VkImage image, uint32_t side)
+{
+	return read_back_size(harness, scene, image, side, side);
+}
+
+static uint32_t wrong_plane_texels(const Scene *scene)
+{
+	uint32_t wrong = 0;
+	for (uint32_t y = 0; y < PLANE_HEIGHT; y++) {
+		for (uint32_t x = 0; x < PLANE_WIDTH; x++) {
+			const uint8_t got = scene->read[y * PLANE_WIDTH + x];
+			if (got == plane_texel(x, y))
+				continue;
+			if (wrong++ < MAX_MISSES_LOGGED)
+				xsdk_log_write("gpu uploads: the R8 plane, (%u, %u) is %u, not %u", (unsigned)x, (unsigned)y, got,
+					plane_texel(x, y));
+		}
+	}
+	return wrong;
 }
 
 static bool inside_rect(uint32_t x, uint32_t y)
@@ -308,6 +351,18 @@ static void check_copies(const Harness *harness, const Scene *scene)
 	ran = ran && submit(harness, scene->commands, &done_us);
 	check("gpu uploads: a B8G8R8A8 image copied from write-combined memory holds every texel, bit for bit",
 		ran && read_back(harness, scene, scene->small, SMALL_SIDE) && wrong_small_texels(scene) == 0);
+
+	// On the CPU, reading the 410 KB from write-combined memory, the copy would take about 10 ms.
+	const VkRect2D plane = { { 0, 0 }, { PLANE_WIDTH, PLANE_HEIGHT } };
+	ran = begin(scene->commands);
+	copy_in(scene, scene->plane, PLANE_AT, PLANE_ROW, plane);
+	ran = ran && submit(harness, scene->commands, &done_us);
+	xsdk_log_write("gpu uploads: the 854x480 R8 copy was done %llu us after its submit", (unsigned long long)done_us);
+	check("gpu uploads: an 854x480 R8 copy from write-combined memory is done within 5 ms of its submit",
+		ran && done_us <= DONE_LIMIT_US);
+	check("gpu uploads: an 854x480 R8 image copied from rows 1024 long holds every texel, bit for bit",
+		ran && read_back_size(harness, scene, scene->plane, PLANE_WIDTH, PLANE_HEIGHT) &&
+			wrong_plane_texels(scene) == 0);
 }
 
 static void destroy(const Harness *harness, const Scene *scene)
@@ -319,6 +374,9 @@ static void destroy(const Harness *harness, const Scene *scene)
 	vkFreeMemory(device, scene->readback_memory, NULL);
 	vkDestroyBuffer(device, scene->staging, NULL);
 	vkFreeMemory(device, scene->staging_memory, NULL);
+	vkDestroyImageView(device, scene->plane_view, NULL);
+	vkDestroyImage(device, scene->plane, NULL);
+	vkFreeMemory(device, scene->plane_memory, NULL);
 	vkDestroyImageView(device, scene->small_view, NULL);
 	vkDestroyImage(device, scene->small, NULL);
 	vkFreeMemory(device, scene->small_memory, NULL);

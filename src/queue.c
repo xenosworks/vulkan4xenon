@@ -7,6 +7,7 @@
 
 #include "blit.h"
 #include "host.h"
+#include "image.h"
 #include "objects.h"
 #include "pipeline_state.h"
 #include "profile.h"
@@ -2218,9 +2219,9 @@ static void replay_command(VkQueue queue, VkCommandBuffer buffer, Replay *replay
 		// (upload_check).
 		xsdk_gpu_invalidate(upload->texture.address, upload->texture.size_bytes);
 		draw_blit(queue, replay, &upload->blit, &upload->texture);
-		// Of 4-byte texels, as an 8_8_8_8 target's formats are.
-		v4x_profile_count(
-			V4X_PROFILE_UPLOAD_DRAWN_BYTES, upload->blit.rect.extent.width * upload->blit.rect.extent.height * 4);
+		v4x_profile_count(V4X_PROFILE_UPLOAD_DRAWN_BYTES,
+			upload->blit.rect.extent.width * upload->blit.rect.extent.height *
+				v4x_texel_bytes(upload->blit.destination->format));
 		// The GPU reads the buffer, so a copy into it waits (transfer.c, wait_for_draws).
 		queue->drawn = true;
 		break;

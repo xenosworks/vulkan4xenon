@@ -878,18 +878,30 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyImage(VkCommandBuffer commandBuffer, VkImage
 	}
 }
 
+// Level 0 of a tiled 2D R8 image, one layer: no target takes R8, but an 8_8_8_8 target's red resolves into it
+// (xsdk_gpu_resolve_texture), so a drawn upload goes through one of those of the image's size.
+static bool drawn_r8_level(const Image *image, const VkImageSubresourceLayers *layers)
+{
+	return image->is_texture && image->texture.tiled && image->texture.dimension == XSDK_TEXTURE_2D &&
+		image->texture.format == XSDK_FORMAT_R8 && !layers->mipLevel && !layers->baseArrayLayer &&
+		layers->layerCount == 1 && image->width > V4X_PACKED_SIDE && image->height > V4X_PACKED_SIDE &&
+		xsdk_gpu_color_target_tiles(image->width, image->height, XSDK_TARGET_8_8_8_8) <= XSDK_EDRAM_TILES;
+}
+
 // The GPU draws a copy into an image from its write-combined memory, which the CPU reads back at about 40 MB/s
 // (Flycast's movie frames on the console, 2026-10-27): the buffer's rows as a linear texture of the image's format,
 // drawn texel for texel as a nearest blit, where a fetch can take them, 4 KB aligned and each row as long as xsdk lays
-// a linear texture's out (xsdk:src/texture.c, base_pitch_blocks), into a rectangle of an image a drawn blit takes.
-// Cached memory, which the GPU never reads, stays on the CPU, which reads it at the cache's speed.
+// a linear texture's out (xsdk:src/texture.c, base_pitch_blocks), into a rectangle of an image a drawn blit takes, or
+// of an R8 one, as a video's planes are. Cached memory, which the GPU never reads, stays on the CPU, which reads it at
+// the cache's speed.
 static bool drawn_upload(const Buffer *buffer, Image *image, const VkBufferImageCopy *region, DrawnUpload *upload)
 {
 	const VkRect2D rect = { { region->imageOffset.x, region->imageOffset.y },
 		{ region->imageExtent.width, region->imageExtent.height } };
 	const uint32_t address = buffer_address(buffer, region->bufferOffset);
-	if (!address || address % FETCH_ALIGNMENT || region->imageOffset.z || region->imageExtent.depth != 1 ||
-		!drawn_level(image, &region->imageSubresource) || v4x_target_format(image->format) != XSDK_TARGET_8_8_8_8 ||
+	const bool drawn_into = drawn_r8_level(image, &region->imageSubresource) ||
+		(drawn_level(image, &region->imageSubresource) && v4x_target_format(image->format) == XSDK_TARGET_8_8_8_8);
+	if (!address || address % FETCH_ALIGNMENT || region->imageOffset.z || region->imageExtent.depth != 1 || !drawn_into ||
 		!on_grid(rect.offset.x, rect.extent.width, image->width) ||
 		!on_grid(rect.offset.y, rect.extent.height, image->height))
 		return false;
