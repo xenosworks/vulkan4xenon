@@ -619,8 +619,10 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
 - `vkCmdCopyBufferToImage` and `vkCmdCopyImageToBuffer` copy any part of a mip level, to or from tightly packed rows
   or rows `bufferRowLength` texels long, at 4-byte-aligned offsets, in runs of whole words where the rows are
   word-aligned (`xsdk_texture_upload_slice_rows`, `xsdk_texture_download_slice_rows`). A region of whole rows goes
-  straight in or out; one of part of each row goes a row at a time through a row of the CPU's, read from the level and,
-  on the way in, written back. A compressed level goes whole, a row of blocks at a time, each 16-bit word's bytes
+  straight in or out. One of part of each row goes straight in too (`xsdk_texture_upload_slice_rect`), reading back
+  only a word it covers in part, as Skia's 4-byte-aligned atlas updates leave none: reading whole rows back to merge
+  them took 311 KB of write-combined reads a frame in AvaloniaBench's scrolling list (2026-12-09). Out, it goes a row
+  at a time through a row of the CPU's. A compressed level goes whole, a row of blocks at a time, each 16-bit word's bytes
   swapped (Images); part of one returns `VK_ERROR_FEATURE_NOT_PRESENT`. A copy out reads the GPU's write-combined
   memory, so it's slow. A region may cover any of a cube's layers or a 3D image's slices, each one's rows
   `bufferImageHeight` rows, or the region's height, after the last's (milestone 23).
@@ -628,8 +630,9 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
   memory back at about 40 MB/s: a 512x512 copy took 21 to 26 ms of Flycast's submits on the console. A region from
   memory of type 0 at a 4 KB-aligned address, whose rows' bytes are what xsdk spaces a linear texture's rows of that
   many texels by, the texels rounded up to 32 and then the bytes to 256 (xsdk:src/texture.c), so rows of 512 texels
-  but not of 100, into any rectangle a drawn blit's destination takes (below), is that blit from the buffer's rows as
-  a linear texture of the image's format, sampled texel for texel, nearest. The replay doesn't wait for it; a copy
+  but not of 100, into any rectangle a drawn blit's destination takes (below), or of level 0 of a single-layer R8
+  image larger than 16x16 whose 8_8_8_8 target fits eDRAM, as a video's planes are (red resolves into R8), is that
+  blit from the buffer's rows as a linear texture of the image's format, sampled texel for texel, nearest. The replay doesn't wait for it; a copy
   into a buffer after it waits for the GPU, as after a draw. Any other region runs on the CPU. On the console the copy
   is bit for bit, and Flycast's took 30 to 36 us of its submits and 0.3 ms more of the GPU a present
   (results/2026-10-27-milestone-67/).

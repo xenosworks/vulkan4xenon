@@ -167,8 +167,10 @@ static void upload_blocks(Image *image, const LevelCopy *copy, uint32_t slice)
 	}
 }
 
-// A region's rows: whole rows as they are, part of each through a row of the level's own, read and written back.
-// memcpy from and into write-combined memory is safe, as v4x_transfer_copy_buffer says.
+// A region's rows: whole rows, or the region's part of each. Reading the rows back to merge the part in took 311 KB of
+// write-combined reads a frame, at about 20 MB/s, in AvaloniaBench's scrolling list, whose glyphs were 39 KB
+// (2026-12-09); xsdk reads back only a word the region covers in part, which Skia's atlases, 4-byte aligned, don't
+// leave. memcpy from write-combined memory is safe, as v4x_transfer_copy_buffer says.
 static void upload_texels(Image *image, const LevelCopy *copy, uint32_t slice)
 {
 	const uint32_t layer = copy->first_slice + slice;
@@ -178,13 +180,9 @@ static void upload_texels(Image *image, const LevelCopy *copy, uint32_t slice)
 			&image->texture, copy->level, layer, copy->y, copy->height, from, copy->row_bytes);
 		return;
 	}
-	const uint32_t texel_bytes = v4x_texel_bytes(image->format);
 	v4x_profile_count(V4X_PROFILE_PARTIAL_ROWS, copy->height);
-	for (uint32_t y = 0; y < copy->height; y++) {
-		xsdk_texture_download_slice_rows(&image->texture, copy->level, layer, copy->y + y, 1, rows[ROW_OUT], 0);
-		memcpy(rows[ROW_OUT] + copy->x * texel_bytes, from + y * copy->row_bytes, copy->width * texel_bytes);
-		xsdk_texture_upload_slice_rows(&image->texture, copy->level, layer, copy->y + y, 1, rows[ROW_OUT], 0);
-	}
+	xsdk_texture_upload_slice_rect(
+		&image->texture, copy->level, layer, copy->x, copy->y, copy->width, copy->height, from, copy->row_bytes);
 }
 
 // Where to keep a whole level of one layer or slice that the CPU writes, rows row_bytes long, in buffer: if the next
