@@ -8,9 +8,9 @@
 #include "xsdk/kernel.h"
 
 // One display with one plane and xsdk_present's modes: 1280x720, which the console scales to its output, and where the
-// output is 1920x1080, progressive and widescreen, 1920x1080 shown 1:1 (XSDK_DISPLAY_1080P), listed second. On an
-// output xsdk doesn't scale to (an interlaced one: 480i, 576i, 1080i), the first mode is the kernel's front buffer's
-// size instead (640x480 on the console tested), as xsdk_present gives it there.
+// output is 1920x1080, progressive and widescreen and not letterboxed, 1920x1080 shown 1:1 (XSDK_DISPLAY_1080P), listed
+// second. On an output xsdk doesn't scale to (480i, 576i), the first mode is the kernel's front buffer's size instead,
+// as xsdk_present gives it there.
 
 static const char display_object;
 static const char mode_object;
@@ -43,13 +43,14 @@ static VkExtent2D display_extent(void)
 }
 static const VkExtent2D display_1080p_extent = { V4X_DISPLAY_1080P_WIDTH, V4X_DISPLAY_1080P_HEIGHT };
 
-// Whether xsdk_present's 1080p mode gives 1920x1080 on the output (xsdk:src/display.c, size_for).
+// Whether xsdk_present's 1080p mode gives 1920x1080 on the output, as xsdk plans it: a progressive 1920x1080 output,
+// not letterboxed, by the screen's shape or by the title (xsdk:src/display.c, size_on).
 static bool has_1080p(void)
 {
-	VIDEO_MODE video;
-	VdQueryVideoMode(&video);
-	return !video.is_interlaced && video.is_widescreen && video.display_width == V4X_DISPLAY_1080P_WIDTH &&
-		video.display_height == V4X_DISPLAY_1080P_HEIGHT;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	xsdk_display_planned_size(XSDK_DISPLAY_1080P, &width, &height);
+	return width == V4X_DISPLAY_1080P_WIDTH && height == V4X_DISPLAY_1080P_HEIGHT;
 }
 
 // A mode's size; false for a handle that isn't one of the modes listed now.

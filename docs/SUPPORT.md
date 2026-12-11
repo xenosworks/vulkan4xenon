@@ -797,10 +797,10 @@ Some are there to refuse, as the features they need aren't reported. Each logs w
 ## Display and swapchain
 
 - One display with one plane and one or two modes. The first is 1280x720, which the console scales to its output, or
-  on an interlaced output the kernel's front buffer, as xsdk_display_planned_size gives it (640x480 at 480i), which the
-  app then draws its frame onto. The
-  second, 1920x1080, is there only where the output is 1920x1080, progressive and widescreen (`VdQueryVideoMode`); a
-  swapchain on it is shown 1:1, the scaler off, so nothing is filtered. The display's physical resolution is the
+  at 480i and 576i the kernel's front buffer, as xsdk_display_planned_size gives it (640x480 at 480i), which the app
+  then draws its frame onto. The second, 1920x1080, is there only where xsdk plans its 1080p mode at that size: the
+  output 1920x1080, progressive and widescreen, and the title not forcing the letterbox; a swapchain on it is shown 1:1,
+  the scaler off, so nothing is filtered. The display's physical resolution is the
   output's. The modes' refresh rate is the output's. `vkCreateDisplayModeKHR` returns
   `VK_ERROR_INITIALIZATION_FAILED`.
 - A swapchain's `imageExtent` must be its surface's, the mode's size.
