@@ -4,10 +4,13 @@
 
 #include "host.h"
 #include "objects.h"
+#include "xsdk/display.h"
 #include "xsdk/kernel.h"
 
 // One display with one plane and xsdk_present's modes: 1280x720, which the console scales to its output, and where the
-// output is 1920x1080, progressive and widescreen, 1920x1080 shown 1:1 (XSDK_DISPLAY_1080P), listed second.
+// output is 1920x1080, progressive and widescreen, 1920x1080 shown 1:1 (XSDK_DISPLAY_1080P), listed second. On an
+// output xsdk doesn't scale to (an interlaced one: 480i, 576i, 1080i), the first mode is the kernel's front buffer's
+// size instead (640x480 on the console tested), as xsdk_present gives it there.
 
 static const char display_object;
 static const char mode_object;
@@ -28,7 +31,16 @@ static VkDisplayModeKHR mode_1080p_handle(void)
 	return v4x_handle(&mode_1080p_object);
 }
 
-static const VkExtent2D display_extent = { V4X_DISPLAY_WIDTH, V4X_DISPLAY_HEIGHT };
+// The first mode's size: what xsdk_present_open gives for its 720p mode now; 1280x720 where there is no display.
+static VkExtent2D display_extent(void)
+{
+	uint32_t width = 0;
+	uint32_t height = 0;
+	xsdk_display_planned_size(XSDK_DISPLAY_720P, &width, &height);
+	if (!width || !height)
+		return (VkExtent2D){ V4X_DISPLAY_WIDTH, V4X_DISPLAY_HEIGHT };
+	return (VkExtent2D){ width, height };
+}
 static const VkExtent2D display_1080p_extent = { V4X_DISPLAY_1080P_WIDTH, V4X_DISPLAY_1080P_HEIGHT };
 
 // Whether xsdk_present's 1080p mode gives 1920x1080 on the output (xsdk:src/display.c, size_for).
@@ -44,7 +56,7 @@ static bool has_1080p(void)
 static bool mode_extent(VkDisplayModeKHR mode, VkExtent2D *extent)
 {
 	if (mode == mode_handle()) {
-		*extent = display_extent;
+		*extent = display_extent();
 		return true;
 	}
 	if (mode == mode_1080p_handle() && has_1080p()) {
@@ -61,7 +73,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceDisplayPropertiesKHR(
 	const VkDisplayPropertiesKHR display = {
 		.display = display_handle(),
 		.displayName = "Xbox 360 video output",
-		.physicalResolution = has_1080p() ? display_1080p_extent : display_extent,
+		.physicalResolution = has_1080p() ? display_1080p_extent : display_extent(),
 		.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
 	};
 	return v4x_host_enumerate(pPropertyCount, pProperties, &display, 1, sizeof display);
@@ -92,7 +104,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayModePropertiesKHR(VkPhysicalDevice ph
 	VdQueryVideoMode(&video);
 	const uint32_t refresh = (uint32_t)(video.refresh_rate * 1000.0f);
 	const VkDisplayModePropertiesKHR modes[] = {
-		{ .displayMode = mode_handle(), .parameters = { .visibleRegion = display_extent, .refreshRate = refresh } },
+		{ .displayMode = mode_handle(), .parameters = { .visibleRegion = display_extent(), .refreshRate = refresh } },
 		{ .displayMode = mode_1080p_handle(),
 			.parameters = { .visibleRegion = display_1080p_extent, .refreshRate = refresh } },
 	};
@@ -115,7 +127,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayPlaneCapabilitiesKHR(VkPhysicalDevice
 {
 	(void)physicalDevice;
 	(void)planeIndex;
-	VkExtent2D extent = display_extent;
+	VkExtent2D extent = display_extent();
 	(void)mode_extent(mode, &extent);
 	*pCapabilities = (VkDisplayPlaneCapabilitiesKHR){
 		.supportedAlpha = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
