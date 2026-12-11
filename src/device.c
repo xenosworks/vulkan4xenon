@@ -110,6 +110,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, c
 	device->queue.stencil_clear = 0;
 	device_exists = true;
 	*pDevice = device;
+	// The splash's frames, for XAM's notifications, may run until the first submit (xsdk:include/xsdk/gpu.h).
+	xsdk_gpu_release();
 	return VK_SUCCESS;
 }
 
