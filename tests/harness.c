@@ -76,7 +76,8 @@ VkResult harness_create_device(Harness *harness)
 	return vkCreateFence(harness->device, &fence_info, NULL, &harness->fence);
 }
 
-// The display's one mode on plane 0, as an app finds it through VK_KHR_display.
+// The display's first mode, 1280x720, on plane 0, as an app finds it through VK_KHR_display. A 1080p output lists
+// 1920x1080 after it, so asking for one mode gives VK_INCOMPLETE with the first filled in.
 static VkResult create_surface(Harness *harness)
 {
 	uint32_t count = 1;
@@ -87,6 +88,8 @@ static VkResult create_surface(Harness *harness)
 	count = 1;
 	VkDisplayModePropertiesKHR mode;
 	result = vkGetDisplayModePropertiesKHR(harness->physical_device, display.display, &count, &mode);
+	if (result == VK_INCOMPLETE)
+		result = VK_SUCCESS;
 	if (!harness_ok("vkGetDisplayModePropertiesKHR", result))
 		return result;
 	xsdk_log_write("display: %s, %ux%u at %u mHz", display.displayName, (unsigned)mode.parameters.visibleRegion.width,

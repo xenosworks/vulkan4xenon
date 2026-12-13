@@ -19,8 +19,12 @@
 enum {
 	V4X_MIN_SWAPCHAIN_IMAGES = 2,
 	V4X_MAX_SWAPCHAIN_IMAGES = XSDK_PRESENT_MAX_BUFFERS,
+	// The display modes: 1280x720, which the console scales to its output, and 1920x1080 shown 1:1 where the output is
+	// 1920x1080 (xsdk:include/xsdk/display.h, XSDK_DISPLAY_1080P).
 	V4X_DISPLAY_WIDTH = 1280,
 	V4X_DISPLAY_HEIGHT = 720,
+	V4X_DISPLAY_1080P_WIDTH = 1920,
+	V4X_DISPLAY_1080P_HEIGHT = 1080,
 	// Each binding takes one of xsdk's vertex streams.
 	V4X_MAX_VERTEX_BINDINGS = XSDK_VERTEX_STREAMS,
 	V4X_MAX_VERTEX_ATTRIBUTES = 16,
