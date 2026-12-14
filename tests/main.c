@@ -85,6 +85,7 @@ int main(void)
 	if (made)
 		test_shader_cache_finish();
 	test_late_frame();
+	test_mode_reset();
 	xsdk_log_write("tests: %d passed, %d failed", passed_count, failed_count);
 	return failed_count;
 }
