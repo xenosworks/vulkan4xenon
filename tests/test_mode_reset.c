@@ -11,7 +11,8 @@
 // The output's mode changed under a swapchain with xsdk_present_reset, as a title's display settings do: to 720p from
 // between an acquire and its present, then back to the settings' mode. The swapchain stays: its images are still
 // xsdk_present's front buffers at the same addresses, and acquires and presents run on across both changes
-// (xsdk:docs/HARDWARE.md, "Changing the mode while a title runs").
+// (xsdk:docs/HARDWARE.md, "Changing the mode while a title runs"). An output the kernel won't set to 720p (composite)
+// keeps its mode, and the reset says so: the swapchain is still checked across it.
 
 enum {
 	IMAGES = 3,
@@ -99,7 +100,8 @@ void test_mode_reset(void)
 					steps[step].interlaced, &width, &height);
 				xsdk_log_write("mode reset: to %s after %u flips: 0x%08X, %ux%u", steps[step].name,
 					(unsigned)(stats.flips - step_start_flips), (unsigned)status, (unsigned)width, (unsigned)height);
-				reset_ok = reset_ok && NT_SUCCESS(status) && width == HARNESS_WIDTH && height == HARNESS_HEIGHT;
+				const bool taken = NT_SUCCESS(status) || status == STATUS_NOT_SUPPORTED;
+				reset_ok = reset_ok && taken && width == HARNESS_WIDTH && height == HARNESS_HEIGHT;
 				kept = kept && same_images(&harness, addresses);
 				xsdk_present_stats(&stats);
 				step_start_flips = stats.flips;
